@@ -1,0 +1,65 @@
+# Frontend with Static Currency - ZERO Currency Service Calls
+# This eliminates all currency service dependencies
+
+FROM golang:1.23-alpine AS builder
+
+RUN apk add --no-cache ca-certificates git
+WORKDIR /src
+
+# Copy go modules files
+COPY go.mod go.sum ./
+
+# Use replace directives to force working versions and bypass dependency hell
+RUN echo "" >> go.mod && \
+    echo "replace go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc => go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.54.0" >> go.mod && \
+    echo "replace go.opentelemetry.io/otel => go.opentelemetry.io/otel v1.29.0" >> go.mod && \
+    echo "replace go.opentelemetry.io/otel/sdk => go.opentelemetry.io/otel/sdk v1.29.0" >> go.mod && \
+    echo "replace golang.org/x/oauth2 => golang.org/x/oauth2 v0.21.0" >> go.mod && \
+    export GOTOOLCHAIN=auto && \
+    go mod tidy && \
+    go mod download
+
+# Copy source code and static currency module
+COPY . .
+
+# Apply replace directives again and run go mod tidy after copying source
+RUN echo "" >> go.mod && \
+    echo "replace go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc => go.opentelemetry.io/contrib/instrumentation/google.golang.org/grpc/otelgrpc v0.54.0" >> go.mod && \
+    echo "replace go.opentelemetry.io/otel => go.opentelemetry.io/otel v1.29.0" >> go.mod && \
+    echo "replace go.opentelemetry.io/otel/sdk => go.opentelemetry.io/otel/sdk v1.29.0" >> go.mod && \
+    echo "replace go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc => go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracegrpc v1.29.0" >> go.mod && \
+    echo "replace go.opentelemetry.io/otel/exporters/otlp/otlptrace => go.opentelemetry.io/otel/exporters/otlp/otlptrace v1.29.0" >> go.mod && \
+    echo "replace go.opentelemetry.io/otel/metric => go.opentelemetry.io/otel/metric v1.29.0" >> go.mod && \
+    echo "replace go.opentelemetry.io/otel/trace => go.opentelemetry.io/otel/trace v1.29.0" >> go.mod && \
+    echo "replace golang.org/x/oauth2 => golang.org/x/oauth2 v0.21.0" >> go.mod && \
+    go mod tidy
+
+# Build the static frontend with optimized settings for x86_64
+RUN CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -a -installsuffix cgo -o frontend .
+
+FROM alpine:latest
+
+RUN apk --no-cache add ca-certificates
+WORKDIR /src
+
+# Copy the binary and static files
+COPY --from=builder /src/frontend ./
+COPY --from=builder /src/templates ./templates
+COPY --from=builder /src/static ./static
+
+# Set required environment variables with dummy values for missing services
+ENV PORT=8080
+ENV PRODUCT_CATALOG_SERVICE_ADDR=productcatalogservice:3550
+ENV CART_SERVICE_ADDR=cartservice:7070
+ENV CART_SERVICE_REDIS_ADDR=redis-cart:6379
+ENV RECOMMENDATION_SERVICE_ADDR=recommendationservice:8080
+ENV SHIPPING_SERVICE_ADDR=shippingservice:50051
+ENV CHECKOUT_SERVICE_ADDR=checkoutservice:5050
+ENV AD_SERVICE_ADDR=adservice:9555
+ENV SHOPPING_ASSISTANT_SERVICE_ADDR=dummy:8080
+ENV DISABLE_TRACING=1
+ENV DISABLE_PROFILER=1
+ENV DISABLE_DEBUGGER=1
+
+EXPOSE 8080
+ENTRYPOINT ["./frontend"]
